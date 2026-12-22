@@ -4,7 +4,9 @@ import { Mic, FileAudio, Loader2, ShieldAlert, ArrowLeft, Activity } from 'lucid
 import { aiService } from '../src/services/api';
 
 // Constants
-const SERVER_URL = 'http://localhost:8002/analyze-audio';
+const SERVER_URL = (import.meta as any).env?.VITE_API_URL
+  ? `${(import.meta as any).env.VITE_API_URL.replace(/\/api\/?$/, '')}/analyze-audio`
+  : '/analyze-audio';
 const RECORDING_DURATION_MS = 10000;
 
 interface AnalysisResult {
@@ -161,7 +163,7 @@ const AcousticScannerScreen: React.FC<{ navigation?: { goBack: () => void } }> =
     };
 
     return (
-        <div className="min-h-full bg-gray-50 flex flex-col pt-0 pb-32 font-sans relative">
+        <div className="min-h-full bg-gray-50 flex flex-col pt-0 pb-6 font-sans relative">
             {/* Structured Premium Header */}
             <div className="bg-white p-6 pt-12 pb-6 shadow-sm border-b border-gray-100 sticky top-0 z-20 flex items-center justify-between rounded-b-[2rem]">
                 <button

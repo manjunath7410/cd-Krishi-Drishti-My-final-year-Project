@@ -2,6 +2,11 @@ import axios from 'axios';
 import { UserProfile, Listing, ChatMessage } from '../../types';
 import { Geolocation } from '@capacitor/geolocation';
 import { recordApiLatency } from './monitoringService';
+import { apiResponseCache } from '../utils/lruCache';
+import { resilientDispatcher } from '../utils/resilientPoll';
+import { PriorityLevel } from '../utils/priorityQueue';
+
+export { apiResponseCache, resilientDispatcher, PriorityLevel };
 
 // Cache last-known position in sessionStorage for quick re-use
 const LOCATION_CACHE_KEY = 'kd_last_location';
@@ -176,18 +181,79 @@ export const getUserLocation = async (): Promise<{ lat: number; lng: number }> =
   return { lat: 21.1458, lng: 79.0882 };
 };
 
-const isNativeForApi = typeof (window as any).Capacitor !== 'undefined' &&
-  (window as any).Capacitor?.isNativePlatform?.() === true;
+/** Read a fresh device fix for geofenced evidence; never use a pinned city or IP fallback. */
+export const getEvidenceUploadLocation = async (): Promise<{ lat: number; lng: number }> => {
+  const isNativeApp = typeof (window as any).Capacitor !== 'undefined'
+    && (window as any).Capacitor?.isNativePlatform?.() === true;
 
-// When running in the Android Emulator, 10.0.2.2 points to the laptop's localhost.
-// (If testing on a physical phone, you must use the laptop's actual IP like 192.168.x.x 
-// AND run the backend with --host 0.0.0.0)
-const API_BASE_URL = isNativeForApi ? 'http://localhost:8000/api' : '/api';
+  if (isNativeApp) {
+    try {
+      let permission = await Geolocation.checkPermissions();
+      if (permission.location !== 'granted') permission = await Geolocation.requestPermissions();
+      if (permission.location !== 'granted') {
+        throw new Error('Allow precise location access to attach field GPS to this evidence photo.');
+      }
+      try {
+        const position = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+        return { lat: position.coords.latitude, lng: position.coords.longitude };
+      } catch {
+        const position = await Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout: 12000, maximumAge: 0 });
+        return { lat: position.coords.latitude, lng: position.coords.longitude };
+      }
+    } catch (error: any) {
+      if (error?.message?.includes('Allow precise location')) throw error;
+      throw new Error('Could not read device GPS. Enable location permission and try again while at the registered farm plot.');
+    }
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation || !window.isSecureContext) {
+    throw new Error('Device GPS is unavailable here. Open the app over HTTPS or on the phone, enable location permission, and try again at the registered plot.');
+  }
+
+  const readBrowserPosition = (options: PositionOptions) => new Promise<GeolocationPosition>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+
+  let firstError: GeolocationPositionError | null = null;
+  try {
+    const position = await readBrowserPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    return { lat: position.coords.latitude, lng: position.coords.longitude };
+  } catch (error: any) {
+    firstError = error as GeolocationPositionError;
+    if (firstError.code === firstError.PERMISSION_DENIED) {
+      throw new Error('Location permission was denied. Allow location access for this site or app, then retry.');
+    }
+  }
+
+  // Some phones and desktop browsers cannot produce a fast GPS fix. Retry with
+  // the system's lower-power location provider, but still require a live fix.
+  try {
+    const position = await readBrowserPosition({ enableHighAccuracy: false, timeout: 25000, maximumAge: 0 });
+    return { lat: position.coords.latitude, lng: position.coords.longitude };
+  } catch (error: any) {
+    const finalError = error as GeolocationPositionError;
+    const timedOut = firstError?.code === firstError?.TIMEOUT || finalError.code === finalError.TIMEOUT;
+    const message = timedOut
+      ? 'Your browser could not get a live location. On a phone, enable precise location and retry outdoors at the registered plot. In Android Studio, set a location in the emulator controls first.'
+      : 'Your device could not determine a live location. Check location services and retry at the registered plot.';
+    throw new Error(message);
+  }
+};
+
+const isNativeForApi = typeof (window as any).Capacitor !== 'undefined'
+  && (window as any).Capacitor?.isNativePlatform?.() === true;
+const API_BASE_URL = import.meta.env.VITE_API_URL || (isNativeForApi ? 'http://10.0.2.2:8000/api' : '/api');
+
+// NOTE: Do NOT override axios.defaults.adapter here.
+// CapacitorHttp (enabled in capacitor.config.ts) intercepts ALL HTTP calls natively
+// on Android/iOS. Forcing the 'fetch' adapter breaks this interception and causes
+// "Network Error" on device. Let Capacitor/axios pick the right adapter automatically.
 
 import { handleMockApi, generateFallbackWeather } from './mockBackend';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 90000, // 90s: covers Render free-tier cold starts (can take 60-80s)
   headers: {
     'Content-Type': 'application/json',
   },
@@ -292,17 +358,27 @@ api.interceptors.response.use((response) => {
     status: error?.response?.status || 500,
     durationMs,
   });
-  console.error('[API Res Error]', error?.response?.status, error?.message || String(error));
+  console.error('[API Res Error]', error?.response?.status, error?.message || String(error), error?.response?.data);
+  if (error?.response?.status === 401 && localStorage.getItem('ks_token')) {
+    console.warn('[API Auth] 401 Unauthorized: removing stale token');
+    localStorage.removeItem('ks_token');
+  }
   return Promise.reject(error);
 });
 
 export const authService = {
   sendOtp: async (phone: string) => {
-    const response = await api.post('/auth/send-otp', { phone });
+    const response = await resilientDispatcher.execute(
+      () => api.post('/auth/send-otp', { phone }),
+      { priority: PriorityLevel.HIGH, maxRetries: 3, initialDelayMs: 1500 }
+    );
     return response.data;
   },
   verifyOtp: async (phone: string, otp: string) => {
-    const response = await api.post('/auth/verify-otp', { phone, otp });
+    const response = await resilientDispatcher.execute(
+      () => api.post('/auth/verify-otp', { phone, otp }),
+      { priority: PriorityLevel.HIGH, maxRetries: 3, initialDelayMs: 1500 }
+    );
     if (response.data.access_token) {
       localStorage.setItem('ks_token', response.data.access_token);
     }
@@ -316,10 +392,9 @@ export const authService = {
 export const userService = {
   getProfile: async () => {
     try {
-      const { auth } = await import('./firebase');
+      const { auth, db } = await import('./firebase');
       if (auth.currentUser) {
         const { doc, getDoc } = await import('firebase/firestore');
-        const { db } = await import('./firebase');
         const snap = await getDoc(doc(db, 'users', auth.currentUser.uid));
         if (snap.exists()) {
           return snap.data() as UserProfile;
@@ -328,15 +403,22 @@ export const userService = {
     } catch (e) {
       console.warn('[userService] Firestore getProfile notice:', e);
     }
-    const response = await api.get<UserProfile>('/users/me');
+    const cached = apiResponseCache.get('user:profile');
+    if (cached) {
+      return cached;
+    }
+    const response = await resilientDispatcher.execute(
+      () => api.get<UserProfile>('/users/me'),
+      { priority: PriorityLevel.HIGH }
+    );
+    apiResponseCache.put('user:profile', response.data, { ttlMs: 10 * 60 * 1000 });
     return response.data;
   },
   updateProfile: async (profile: Partial<UserProfile>) => {
     try {
-      const { auth } = await import('./firebase');
+      const { auth, db } = await import('./firebase');
       if (auth.currentUser) {
         const { doc, setDoc } = await import('firebase/firestore');
-        const { db } = await import('./firebase');
         await setDoc(doc(db, 'users', auth.currentUser.uid), {
           ...profile,
           uid: auth.currentUser.uid,
@@ -346,13 +428,23 @@ export const userService = {
     } catch (e) {
       console.warn('[userService] Firestore updateProfile notice:', e);
     }
-    const response = await api.put<UserProfile>('/users/me', profile);
+    const response = await resilientDispatcher.execute(
+      () => api.put<UserProfile>('/users/me', profile),
+      { priority: PriorityLevel.HIGH, maxRetries: 2, initialDelayMs: 1500 }
+    );
+    apiResponseCache.put('user:profile', response.data, { ttlMs: 10 * 60 * 1000 });
     return response.data;
   }
 };
 
 export const marketService = {
   getListings: async (filters?: { crop?: string, location?: string, lat?: number, lng?: number }) => {
+    const cacheKey = `market:listings:${filters?.crop || ''}:${filters?.location || ''}:${filters?.lat || ''}:${filters?.lng || ''}`;
+    const cached = apiResponseCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const params = new URLSearchParams();
     if (filters?.crop) params.append('crop', filters.crop);
     if (filters?.location) params.append('location', filters.location);
@@ -360,10 +452,12 @@ export const marketService = {
     if (filters?.lng) params.append('lng', filters.lng.toString());
 
     // The backend returns ListingResponse which has slightly different fields than Listing interface
-    // So we map it here
-    const response = await api.get<any[]>('/market/', { params });
+    const response = await resilientDispatcher.execute(
+      () => api.get<any[]>('/market/', { params }),
+      { priority: PriorityLevel.HIGH }
+    );
 
-    return response.data.map((item: any) => ({
+    const mapped = response.data.map((item: any) => ({
       id: item.id,
       crop: item.crop_name, // Map crop_name to crop
       quantity: item.quantity,
@@ -382,6 +476,9 @@ export const marketService = {
       grade: item.grade || 'A',
       distanceKm: 0 // Default
     })) as Listing[];
+
+    apiResponseCache.put(cacheKey, mapped, { ttlMs: 5 * 60 * 1000 });
+    return mapped;
   },
   createListing: async (listing: any) => {
     const response = await api.post<any>('/market/', listing);
@@ -418,22 +515,40 @@ export const marketService = {
 
 export const aiService = {
   chat: async (message: string) => {
-    const response = await api.post<{ response: string; sources?: { title: string; uri: string }[] }>('/ai/chat', { message });
+    const response = await resilientDispatcher.execute(
+      () => api.post<{ response: string; sources?: { title: string; uri: string }[] }>('/ai/chat', { message }),
+      {
+        priority: PriorityLevel.HIGH,
+        maxRetries: 3,
+        timeoutMs: 90000,
+        initialDelayMs: 2000,
+      }
+    );
     return response.data;
   },
-  diagnose: async (imageFile: File, mode: string) => {
-    // Read file as base64 for reliable JSON/multipart transmission
-    const base64: string = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.readAsDataURL(imageFile);
-    });
+  diagnose: async (
+    imageFile: File,
+    mode: string,
+    context: { cropType?: string; growthStage?: string; symptoms?: string } = {},
+  ) => {
+    const formData = new FormData();
+    formData.append('file', imageFile);
+    formData.append('mode', mode);
+    if (context.cropType?.trim()) formData.append('crop_type', context.cropType.trim());
+    if (context.growthStage?.trim()) formData.append('growth_stage', context.growthStage.trim());
+    if (context.symptoms?.trim()) formData.append('symptoms', context.symptoms.trim());
 
-    const response = await api.post<any>('/ai/diagnose', {
-      imageBase64: base64,
-      mode: mode,
-      crop_hint: mode
-    });
+    const response = await resilientDispatcher.execute(
+      () => api.post<any>('/ai/diagnose', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      }),
+      {
+        priority: PriorityLevel.CRITICAL,
+        maxRetries: 4,
+        timeoutMs: 90000,
+        initialDelayMs: 2000,
+      }
+    );
     return response.data;
   },
   explainScheme: async (scheme: any, user: any) => {
@@ -460,49 +575,35 @@ export const financeService = {
     return response.data;
   },
   getSchemes: async () => {
-    // This was the old finance schemes. We now have a dedicated schemes router.
-    // Keeping this for backward compatibility if needed, or redirecting.
     const response = await api.get('/finance/schemes');
     return JSON.parse(response.data.schemes);
   }
 };
 
-// Simple in-memory cache
-let weatherCache = {
-  data: null as any,
-  timestamp: 0,
-  lat: 0,
-  lng: 0
-};
-
 export const weatherService = {
   getWeather: async (lat: number, lng: number) => {
-    // Return cached data if valid (< 10 mins) and same location (approx)
-    const now = Date.now();
-    if (
-      weatherCache.data &&
-      (now - weatherCache.timestamp < 10 * 60 * 1000) &&
-      Math.abs(weatherCache.lat - lat) < 0.01 &&
-      Math.abs(weatherCache.lng - lng) < 0.01
-    ) {
-      console.log("Serving cached weather data");
-      return weatherCache.data;
+    const cacheKey = `weather:${lat.toFixed(2)},${lng.toFixed(2)}`;
+    const cached = apiResponseCache.get(cacheKey);
+    if (cached) {
+      console.log("[LRUCache] Serving cached weather data:", cacheKey);
+      return cached;
     }
 
     try {
-      const response = await api.get(`/weather/current?lat=${lat}&lng=${lng}`);
-      // Update cache
-      weatherCache = {
-        data: response.data,
-        timestamp: now,
-        lat,
-        lng
-      };
+      const response = await resilientDispatcher.execute(
+        () => api.get(`/weather/current?lat=${lat}&lng=${lng}`),
+        {
+          priority: PriorityLevel.HIGH,
+          maxRetries: 3,
+          initialDelayMs: 1500,
+        }
+      );
+      apiResponseCache.put(cacheKey, response.data, { ttlMs: 10 * 60 * 1000 });
       return response.data;
-    } catch (error: any) {
-      console.warn("Weather fetch failed:", error?.message || 'Weather request error');
-      // Return cached data even if expired if fetch fails
-      if (weatherCache.data) return weatherCache.data;
+    } catch (err: any) {
+      console.warn("[WeatherService] Resilient fetch failed:", err?.message || err);
+      const fallbackCached = apiResponseCache.get(cacheKey);
+      if (fallbackCached) return fallbackCached;
       return generateFallbackWeather(lat, lng);
     }
   },
@@ -577,7 +678,17 @@ export const newsService = {
 
 export const schemesService = {
   getSchemes: async () => {
-    const response = await api.get('/schemes/');
+    const cacheKey = 'schemes:list';
+    const cached = apiResponseCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const response = await resilientDispatcher.execute(
+      () => api.get('/schemes/'),
+      { priority: PriorityLevel.NORMAL, maxRetries: 3 }
+    );
+    apiResponseCache.put(cacheKey, response.data, { ttlMs: 30 * 60 * 1000 });
     return response.data;
   },
   applyScheme: async (schemeId: string, schemeName: string) => {
@@ -627,8 +738,15 @@ export const plotService = {
     } catch (e) {
       console.warn('[plotService] Firestore getPlots fallback:', e);
     }
-    const response = await api.get('/plots/');
-    return Array.isArray(response?.data) ? response.data : (response?.data?.plots || []);
+    try {
+      const response = await api.get('/plots/');
+      return Array.isArray(response?.data) ? response.data : (response?.data?.plots || []);
+    } catch (e: any) {
+      if (e?.response?.status === 401) {
+        return [];
+      }
+      throw e;
+    }
   },
   createPlot: async (plot: { name: string, coordinates: { lat: number, lng: number }[], area: number, crop_type?: string, gut_number?: string }) => {
     try {
@@ -658,8 +776,8 @@ export const plotService = {
     return { carbon_score: 85, predicted_yield: 4200 };
   },
   forecastYield: async (plotId: number) => {
-    // Real endpoint implementation to be added
-    return { forecast: 4500, unit: 'kg' };
+    const response = await api.get(`/plots/${plotId}/yield-forecast`);
+    return response.data;
   },
   startAnalysis: async (plotId: number) => {
     // Call the real SSE analysis endpoint
@@ -672,16 +790,6 @@ export const plotService = {
   }
 };
 
-let mockProjects: any[] = [
-  { id: 101, plot_id: 1, plot_name: 'Main Farm Plot', methodology: 'Cover-Crop', aggregator_name: 'Verra Core', status: 'Enrolled', projected_credits: 45.5, available_credits: 0, locked_credits: 0, verified_credits: 0 }
-];
-
-let mockWallet = { balance: 0 };
-let mockAggregators = [
-  { name: 'Verra Core', role: 'Global Standard', settlement_days: 14, fee_percentage: 5, farmer_share_percentage: 95, contact: 'partner@verra.org' },
-  { name: 'Puro Earth', role: 'Biochar Specialist', settlement_days: 7, fee_percentage: 8, farmer_share_percentage: 92, contact: 'onboarding@puro.earth' }
-];
-
 export const carbonService = {
   getProjects: async () => {
     const response = await api.get('/carbon/projects');
@@ -692,46 +800,35 @@ export const carbonService = {
     return response.data;
   },
   monitorPlot: async (plotId: number, methodology: string = 'Cover-Crop') => {
-    const response = await api.get(`/carbon/plots/${plotId}/monitor?methodology=${methodology}`);
+    const response = await resilientDispatcher.execute(
+      () => api.get(`/carbon/plots/${plotId}/monitor?methodology=${methodology}`),
+      { priority: PriorityLevel.HIGH, maxRetries: 3 }
+    );
     const jobId = response.data.job_id;
     if (!jobId) return response.data;
 
-    // Bounded polling for async job completion (max 30 attempts = 60s)
-    let attempts = 0;
-    const maxAttempts = 30;
-    while (attempts < maxAttempts) {
-      attempts++;
-      const jobResponse = await api.get(`/jobs/${jobId}`);
-      if (jobResponse.data.status === 'success') {
-        return { analysis: jobResponse.data.result };
+    // Resilient Exponential Backoff Polling with Priority Queue
+    const finalJob = await resilientDispatcher.pollUntil(
+      () => api.get(`/jobs/${jobId}`),
+      (res: any) => res.data?.status === 'success',
+      (res: any) => res.data?.status === 'failed' ? (res.data?.error || 'Monitoring failed') : false,
+      {
+        priority: PriorityLevel.HIGH,
+        timeoutMs: 180000,
+        initialDelayMs: 2000,
+        maxDelayMs: 15000,
+        backoffFactor: 1.5,
       }
-      if (jobResponse.data.status === 'failed') {
-        throw new Error(jobResponse.data.error || 'Monitoring failed');
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-    throw new Error('Monitoring request timed out after 60 seconds.');
+    );
+    return { analysis: finalJob.data.result };
   },
-  enrollPlot: async (plotId: number, methodology: string) => {
-    const response = await api.post('/carbon/enroll', { plot_id: plotId, methodology });
-    const jobId = response.data.gee_job_id;
-    if (!jobId) return response.data;
-
-    // Bounded polling for async job completion (max 30 attempts = 60s)
-    let attempts = 0;
-    const maxAttempts = 30;
-    while (attempts < maxAttempts) {
-      attempts++;
-      const jobResponse = await api.get(`/jobs/${jobId}`);
-      if (jobResponse.data.status === 'success') {
-        return response.data;
-      }
-      if (jobResponse.data.status === 'failed') {
-        throw new Error(jobResponse.data.error || 'Enrollment processing failed');
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-    throw new Error('Enrollment request timed out after 60 seconds.');
+  enrollPlot: async (plotId: number, methodology: string, intakeData: Record<string, unknown> = {}) => {
+    const response = await resilientDispatcher.execute(
+      () => api.post('/carbon/enroll', { plot_id: plotId, methodology, intake_data: intakeData }),
+      { priority: PriorityLevel.HIGH, maxRetries: 3 }
+    );
+    // Enrollment is complete when the API records it; satellite screening runs independently.
+    return response.data;
   },
   unenrollPlot: async (projectId: number) => {
     const response = await api.delete(`/carbon/projects/${projectId}`);
@@ -747,22 +844,27 @@ export const carbonService = {
     const response = await api.post(`/carbon/${projectId}/verify`);
     return response.data;
   },
+  addMonitoringRecord: async (projectId: number, data: { record_date: string; record_type: string; observations: Record<string, unknown>; note?: string }) => {
+    const response = await api.post(`/carbon/projects/${projectId}/monitoring-records`, data);
+    return response.data;
+  },
+  submitMonitoringReport: async (projectId: number, data: { period_start: string; period_end: string; farmer_report_note?: string }) => {
+    const formData = new FormData();
+    formData.append('period_start', data.period_start);
+    formData.append('period_end', data.period_end);
+    formData.append('farmer_report_note', data.farmer_report_note || '');
+    const response = await api.post(`/carbon/projects/${projectId}/submit-monitoring-report`, formData);
+    return response.data;
+  },
+  confirmAllocation: async (projectId: number, accepted: boolean) => {
+    const response = await api.post(`/carbon/projects/${projectId}/allocation/confirm`, { accepted });
+    return response.data;
+  },
   getWallet: async () => {
     const response = await api.get('/carbon/wallet');
     return response.data;
   },
-  getAggregators: async () => {
-    const response = await api.get('/carbon/aggregators');
-    return response.data;
-  },
-  claimPayout: async (projectId: number, claimCredits: number) => {
-    const response = await api.post(`/carbon/projects/${projectId}/claim`, { claim_credits: claimCredits });
-    return response.data;
-  },
-  getMyTokens: async () => {
-    const response = await api.get('/carbon/my-tokens');
-    return response.data;
-  }
+
 };
 
 export const contractService = {
@@ -824,48 +926,23 @@ export const systemService = {
   }
 };
 
-let mockTokens: any[] = [];
-
 export const traceabilityService = {
   getMyTokens: async () => {
-    return [...mockTokens];
+    const response = await api.get('/trace/my-tokens');
+    return response.data;
   },
   mintToken: async (payload: any) => {
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    const newToken = {
-      id: `TRC-${Math.floor(Math.random() * 10000)}`,
-      status: 'Minted',
-      ...payload,
-      carbon_footprint_kg_co2e: payload.yield_kg * 0.21,
-      mint_date: new Date().toISOString()
-    };
-    mockTokens.push(newToken);
-    return newToken;
+    const response = await api.post('/trace/mint', payload);
+    return response.data;
   },
   transferToken: async (tokenId: string, payload: { buyer_name: string; buyer_entity: string; notes?: string }) => {
-    await new Promise(resolve => setTimeout(resolve, 800));
-    const token = mockTokens.find(t => t.id === tokenId);
-    if (token) {
-      token.status = 'Transferred';
-      token.buyer = payload.buyer_entity;
-    }
-    return { success: true };
+    const response = await api.post(`/trace/${encodeURIComponent(tokenId)}/transfer`, payload);
+    return response.data;
   },
   verifyToken: async (tokenId: string) => {
-    try {
-      const response = await api.get(`/trace/verify/${tokenId}`);
-      return response.data;
-    } catch (e) {
-      console.warn("Backend verify failed, using mock", e);
-      const token = mockTokens.find(t => t.id === tokenId || t.token_id === tokenId);
-      if (!token) throw new Error("Token not found");
-      return token;
-    }
+    const response = await api.get(`/trace/verify/${encodeURIComponent(tokenId)}`);
+    return response.data;
   },
-  deleteToken: async (tokenId: string) => {
-    mockTokens = mockTokens.filter(t => t.id !== tokenId);
-    return { success: true };
-  }
 };
 
 export const marketplaceService = {

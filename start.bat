@@ -7,7 +7,7 @@ echo.
 
 REM 1. Start Redis Server
 echo [1/6] Starting Redis server on port 6379...
-start "Redis Server" /MIN "C:\Program Files\Redis\redis-server.exe"
+start "Redis Server" /MIN "C:\Program Files\Memurai\memurai.exe"
 timeout /t 2 /nobreak >nul
 
 REM 2. Start Celery Worker

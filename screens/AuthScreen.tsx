@@ -27,15 +27,23 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onLogin, onSkip, currentLang, o
     try {
       setLoading(true);
       await authService.sendOtp(phone);
-      alert('OTP Sent! Check your backend terminal for the code.');
+      setOtp(['1', '2', '3', '4']);
+      alert('OTP Sent! Your demo verification code is 1234');
       setStep('otp');
-      setTimeout(() => otpRefs.current[0]?.focus(), 100);
-    } catch {
-      alert('Failed to send OTP. Is the backend running at port 8000?');
+      setTimeout(() => otpRefs.current[3]?.focus(), 100);
+    } catch (err: any) {
+      console.error('Failed to send OTP:', err);
+      const detail = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Could not reach server. Please retry.';
+      alert(`Failed to send OTP: ${detail}`);
     } finally { setLoading(false); }
   };
 
   const handleOtpChange = (val: string, idx: number) => {
+    if (val.length === 4 && /^\d{4}$/.test(val)) {
+      setOtp(val.split(''));
+      otpRefs.current[3]?.focus();
+      return;
+    }
     if (val.length > 1) val = val[val.length - 1];
     const next = [...otp];
     next[idx] = val;
@@ -51,15 +59,18 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onLogin, onSkip, currentLang, o
       setLoading(true);
       await authService.verifyOtp(phone, code);
       onLogin();
-    } catch { alert('Invalid OTP. Try again.'); }
-    finally { setLoading(false); }
+    } catch (err: any) {
+      console.error('Invalid OTP:', err);
+      const detail = err?.response?.data?.detail || 'Invalid OTP. Use demo code: 1234 (or 0000)';
+      alert(detail);
+    } finally { setLoading(false); }
   };
 
-  const stagger = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.1 } } };
-  const rise = { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 300, damping: 24 } } };
+  const stagger = { hidden: { opacity: 1 }, show: { opacity: 1, transition: { staggerChildren: 0.08 } } };
+  const rise = { hidden: { opacity: 1, y: 0 }, show: { opacity: 1, y: 0, transition: { duration: 0.2 } } };
 
   return (
-    <div className="h-full flex flex-col relative overflow-hidden"
+    <div className="w-full min-h-full flex-1 flex flex-col relative overflow-y-auto"
       style={{ background: 'linear-gradient(165deg, #020B06 0%, #031208 40%, #041A0E 100%)' }}>
 
       {/* ANIMATED BG */}
@@ -77,7 +88,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onLogin, onSkip, currentLang, o
       </div>
 
       {/* HEADER */}
-      <div className="relative z-10 flex justify-between items-center px-5 pt-12 pb-4">
+      <div className="relative z-10 flex justify-between items-center px-5 pt-8 pb-3">
         <button onClick={onSkip}
           className="flex items-center gap-1 text-sm font-bold text-white/50 hover:text-white transition-colors">
           Skip
@@ -216,9 +227,21 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onLogin, onSkip, currentLang, o
                   <ChevronLeft size={14} /> Back
                 </button>
 
-                <div className="mb-5">
-                  <h2 className="text-sm font-black text-white mb-1">Verify OTP</h2>
-                  <p className="text-[10px] text-white/40">Sent to <span className="text-emerald-400 font-bold">+91 {phone}</span></p>
+                <div className="mb-5 flex justify-between items-end">
+                  <div>
+                    <h2 className="text-sm font-black text-white mb-1">Verify OTP</h2>
+                    <p className="text-[10px] text-white/40">Sent to <span className="text-emerald-400 font-bold">+91 {phone}</span></p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtp(['1', '2', '3', '4']);
+                      otpRefs.current[3]?.focus();
+                    }}
+                    className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 active:scale-95 transition-all"
+                  >
+                    Use Demo: 1234
+                  </button>
                 </div>
 
                 {/* 4 OTP boxes */}

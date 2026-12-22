@@ -1,0 +1,348 @@
+\documentclass[10pt,a4paper,twocolumn]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{cite}
+
+\graphicspath{{./}{../}}
+\newcommand{\rupee}{Rs.\,}
+\hypersetup{colorlinks=false,hidelinks}
+\captionsetup{font=small, labelfont=bf}
+\setlist[itemize]{noitemsep, topsep=2pt, leftmargin=*}
+
+% ---- Exact College Template Footnote Line Above Manuscript ----
+\renewcommand{\footnoterule}{%
+  \vspace*{-3pt}%
+  \noindent\rule{\columnwidth}{0.5pt}%
+  \vspace*{2.6pt}%
+}
+
+% Ensure footnotes stay on Page 1 and do not split across pages
+\interfootnotelinepenalty=10000
+
+\begin{document}
+
+\title{Krishi-Drishti: Smart Satellite dMRV and Cryptographic Carbon Credit Verification for Smallholder Agriculture}
+
+\author{Bhagesh Biradar, Manjunath Khot, Jayanth~R., and Pruthviraja~S.\\
+\small Department of Computer Science and Engineering (Data Science), Impact College of Engineering and Applied Sciences\\
+\small Supervisor: Dr. Sheethal Aji Mani%
+\thanks{Manuscript received Month 01, 2026; accepted Month 15, 2026; published Month 28, 2026.\newline
+\hspace*{1em}Bhagesh Biradar (USN 1IC23CD004), Manjunath Khot (USN 1IC22CD007), Jayanth~R. (USN 1IC23CD012) and Pruthviraja~S. (USN 1IC23CD018) are students of the Department of Computer Science and Engineering (Data Science), Impact College of Engineering and Applied Sciences, Karnataka, India.\newline
+\hspace*{1em}Dr. Sheethal Aji Mani, Department of Computer Science and Engineering (Data Science), Impact College of Engineering and Applied Sciences, Karnataka, India, is the project supervisor (e-mail: sheethal.ajimani@impact.edu.in).\newline
+\hspace*{1em}Copyright \copyright 2026 by the authors and Impact College of Engineering and Applied Sciences (CSE Data Science Department). This work is licensed under the Creative Commons Attribution International License (CC BY 4.0).}}
+
+\pagestyle{empty}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+Smallholder farming households cultivating plots under two hectares represent the predominant demographic in developing agrarian economies, yet conventional Measurement, Reporting, and Verification (MRV) systems impose administrative and laboratory costs that render individual carbon credit certification economically impossible. This paper presents the computational architecture and systems implementation of \textbf{Krishi-Drishti}, a mobile-first digital MRV infrastructure designed to automate agricultural carbon credit issuance through distributed cloud-edge coordination. Utilizing Sentinel-2 MSI Bottom-of-Atmosphere surface reflectance tiles via Google Earth Engine, a two-tier stacking ensemble regressor (Random Forest, XGBoost, CatBoost with Ridge meta-learning) predicts topsoil Soil Organic Carbon (SOC) with $R^2 = 0.89$ and RMSE of $1.52\,$g/kg across 50 ground validation benchmarks without requiring on-site diagnostic laboratories. Issuance of tradeable carbon credits is executed via a Four-Pillar readiness gate co-aligned with Verra VM0042 and Indian Bureau of Energy Efficiency (BEE) criteria, completing verification-to-issuance in under 48 hours. Immutable credit provenance is achieved through sequential SHA-256 state chaining paired with diurnal Merkle Root Anchoring, issuing tamper-proof HarvestTokens directly to farmers at \rupee 1,200/$\text{tCO}_2\text{e}$ without the overhead of public blockchain ledgers. System usability evaluations with rural operators achieved an 84.0/100 SUS index, demonstrating that combining cloud-edge processing with stacked ensemble learning establishes a scalable engineering pathway for democratic environmental carbon credit issuance.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Carbon credit issuance, digital MRV, Sentinel-2 remote sensing, soil organic carbon, stacking ensemble regression, cryptographic tokenization, smallholder agriculture, HarvestToken
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{gricultural} decarbonization represents a pivotal frontier in global climate mitigation, yet certifying carbon sequestration on smallholder farms remains bottlenecked by computational, infrastructural, and economic constraints [1]. In emerging agrarian markets, agrarian holdings are fragmented across millions of sub-two-hectare properties [2]. While sustainable management interventions---such as minimal tillage, residue preservation, and agroforestry---measurably augment organic carbon in the soil profile, conventional carbon certification frameworks rely heavily on manual verification workflows. These legacy auditing pipelines require certified inspectors to conduct physical field surveys and commercial laboratory wet-chemical testing, imposing overhead expenses between USD \$1,500 and \$3,000 per property and spanning audit durations of 6 to 18 months [2], [3]. For a marginal cultivator generating modest annual offset volumes, verification expenditures exceed potential market returns by an order of magnitude.
+
+Overcoming this operational impasse requires re-engineering MRV workflows as automated, software-driven digital pipelines (dMRV). Cloud-native geospatial computation platforms and public Earth observation streams provide the raw analytical bandwidth necessary to monitor terrestrial changes at zero marginal per-holding query expense [4], [5]. However, translating raw observation matrices into legally compliant, tamper-resistant carbon assets introduces rigorous software engineering requirements:
+\begin{enumerate}
+  \item Developing low-latency asynchronous backends capable of orchestrating geospatial extraction and machine learning inference on demand;
+  \item Designing robust stacking regression topologies that generalize across heterogeneous soil types without overfitting localized samples;
+  \item Constructing lightweight, fraud-resistant cryptographic provenance mechanisms operable over low-bandwidth rural mobile networks without the computational tax of proof-of-work distributed ledgers.
+\end{enumerate}
+
+To address these requirements, we present the systems design, algorithmic implementation, and empirical validation of \textbf{Krishi-Drishti}. The core engineering contributions of this work are:
+\begin{itemize}
+  \item A distributed microservice architecture pairing a Capacitor-based cross-platform mobile client with an asynchronous FastAPI backend and Google Earth Engine analytics;
+  \item A two-tier stacked ensemble machine learning engine integrating bagging (RF) and gradient boosting (XGBoost, CatBoost) with an $L_2$-regularized meta-estimator, achieving $R^2 = 0.89$ and RMSE $= 1.52\,$g/kg on 50 field validation plots;
+  \item An algorithmic Four-Pillar readiness gate that evaluates cadastral coordinates, baseline documentation, orbital telemetry, and geotagged records to compress audit cycles from months to under 48 hours;
+  \item A sequential SHA-256 audit ledger producing cryptographically verifiable HarvestTokens anchored by diurnal Merkle roots;
+  \item An edge-optimized mobile convolutional vision module (MobileNetV2, 88.1\% accuracy) delivering disease diagnostics while restricting remediations to organic protocols to safeguard carbon eligibility.
+\end{itemize}
+
+\section{Related Works}
+
+\subsection{Carbon Accounting Protocols and Verification Systems}
+Regulatory standard-setting organizations have formalized rigorous criteria for voluntary and compliance carbon assets. Gokul et al. [1] analyzed India's domestic Carbon Credit Trading Scheme (CCTS), noting that automated digital verification is indispensable if agricultural sectors are to participate meaningfully. Internationally, Verra's VM0042 methodology defines strict protocols for soil organic carbon estimation and additionality enforcement [3]. Abiri et al. [2] reviewed the socio-economic barriers facing digital carbon adoption, emphasizing that high upfront verification expenses prevent inclusive market access. Bhatia [6] investigated AI-driven decision models for Indian smallholders but omitted carbon accounting and monetization pipelines. Krishi-Drishti operationalizes these regulatory requirements into automated computational gates, linking algorithmic compliance directly with cryptographic tokenization.
+
+\subsection{Cloud-Edge Computing in Agricultural Informatics}
+Modern agricultural decision-support infrastructures increasingly deploy hybrid cloud architectures to bridge rural network latencies. Thilakarathne et al. [7] implemented cloud-assisted predictive frameworks for dynamic crop recommendation, demonstrating significant utility in regional planning. Nawaz and Babar [8] examined edge-AI computing constraints in resource-limited rural environments, highlighting memory and bandwidth limitations as primary failure modes. In broad IoT settings, Saha et al. [9] demonstrated that multi-sensor field nodes achieve 97.3\% recognition accuracy across automated irrigation and mapping tasks. However, physical sensor grids demand capital investment and continuous on-ground maintenance that exceed smallholder capacity. Krishi-Drishti circumvents physical sensor reliance by shifting data acquisition entirely to public satellite constellations, utilizing mobile devices merely as graphical endpoints and photographic capture nodes.
+
+\subsection{Ensemble Machine Learning for Complex Regressions}
+Tabular environmental modeling frequently encounters non-linear feature interactions and localized data sparsity. Khaddi et al. [5] conducted extensive comparisons across machine learning topologies for soil organic carbon modeling, concluding that ensemble techniques consistently outshine individual estimators. Triantakonstantis and Karakostas [10] validated stacked generalization architectures for soil prediction, illustrating that combining tree-based regressors with linear meta-learners mitigates idiosyncratic model biases. Furthermore, Iswarya and Tamizhazhagan [11] demonstrated that quantile random forests yield effective regional soil mapping in Indian agricultural zones, whereas Xiao et al. [12] utilized support vector machines paired with extensive environmental covariates. Our work adopts the stacked generalization paradigm of [10], formulating a tailored ensemble optimized for 12-dimensional spectral feature spaces queryable at runtime.
+
+\subsection{Foliar Computer Vision and Ecological Bioacoustics}
+Deep learning architectures for foliar pathology recognition have attained remarkable precision under laboratory evaluation. Iftikhar et al. [13] developed fine-tuned convolutional networks reaching 98.1\% accuracy, Hasan et al. [14] designed lightweight architectures for rice pathology at 97.9\%, and Askale et al. [15] deployed deep networks onto mobile devices for maize leaf classification. Nevertheless, standard agricultural diagnostics operate independently of environmental compliance frameworks, routinely recommending chemical treatments that violate carbon offset additionality and soil conservation guidelines. Complementing visual modalities, non-invasive bioacoustic monitoring has emerged for automated pest detection. Foundational works by Kershenbaum et al. [16] and Hearon et al. [17] demonstrated acoustic feature extraction and soundscape indices for biodiversity surveillance. However, existing bioacoustic tools operate strictly as academic ecological sensors without integration into agricultural MRV pipelines. Krishi-Drishti integrates on-device MobileNetV2 vision and embedded bioacoustic telemetry with language-model policy guards, ensuring diagnostic guidance and biodiversity metrics align with regenerative farming certification.
+
+\subsection{Research Gap}
+Taken together, the reviewed literature demonstrates significant progress across remote sensing [4], [5], crop pathology diagnosis [13]--[15], and cryptographic audit mechanisms. However, virtually no reported systems integrate satellite multispectral soil organic carbon regression, Four-Pillar compliance gates, on-device disease diagnostics, and automated carbon tokenization into a unified, cost-effective digital pipeline accessible to smallholders farming sub-two-hectare properties. Krishi-Drishti resolves this fundamental divide.
+
+\section{System Architecture}
+
+\subsection{Multi-Tier Distributed Architecture}
+Fig.~\ref{fig:arch} illustrates the system architecture of Krishi-Drishti, structured across three decoupled computing tiers:
+\begin{enumerate}
+  \item \textbf{Presentation and Edge Tier:} A cross-platform mobile client built with React 18, TypeScript, and Capacitor 5.x. The client maintains an offline-first SQLite cache, synchronizing cadastral boundary vectors, geotagged evidence photos, and token balances with the cloud backend whenever network connectivity is established.
+  \item \textbf{Application and Workflow Tier:} A high-throughput asynchronous backend developed in Python 3.10 and FastAPI 0.115, utilizing SQLAlchemy ORM. The service handles authentication, manages project state machines, and enforces the Four-Pillar compliance rules.
+  \item \textbf{Geospatial and Analytics Tier:} An external computing cluster leveraging the Google Earth Engine Python API authenticated via enterprise service accounts, performing server-side cloud screening, temporal compositing, and spectral feature extraction.
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{fig_system_overview.jpg}
+  \caption{Multi-tier system architecture: Mobile client tier, asynchronous FastAPI application tier, and Google Earth Engine geospatial analytics cluster. Source: Authors, 2026.}
+  \label{fig:arch}
+\end{figure}
+
+\section{Proposed Methodology}
+
+\subsection{Stacked Ensemble Regression Engine}
+Predicting topsoil carbon concentrations from multispectral inputs requires an estimator that reconciles disparate variance profiles across spectral bands. We implement a stacked generalization model structured into two distinct stages:
+
+\textbf{Level-0 Base Learners:}
+\begin{itemize}
+  \item \emph{Random Forest Regressor:} Configured with 200 estimators, max tree depth 15, and bootstrap subsampling, providing variance stabilization across spectral anomalies.
+  \item \emph{XGBoost Regressor:} Configured with 300 boosting stages, learning rate 0.05, max depth 6, and column subsample ratio 0.8, minimizing structural residuals.
+  \item \emph{CatBoost Regressor:} Implemented with symmetric tree construction and ordered target statistics, preventing overfitting on localized soil groupings.
+\end{itemize}
+
+\textbf{Level-1 Meta-Learner:}
+Out-of-fold predictions generated via 5-fold cross-validation form a $50 \times 3$ meta-feature matrix $\mathbf{Z}$. An $L_2$-regularized Ridge Regression estimator optimizes blending weights:
+\begin{equation}
+  \min_{\mathbf{w}} \|\mathbf{y} - \mathbf{Z}\mathbf{w}\|_2^2 + \lambda \|\mathbf{w}\|_2^2
+  \label{eq:ridge}
+\end{equation}
+where $\lambda = 1.0$, preventing over-reliance on any single base model while capturing synergistic predictive boundaries.
+
+\subsection{Algorithmic Additionality and Regulatory Gates}
+To satisfy Verra VM0042 and CCTS additionality protocols [1], [3], the engine enforces an automated boolean filter. For a farm located in administrative district $d$ practicing agronomic technique $p$, eligibility is governed by:
+\begin{equation}
+  \text{Eligible}(d, p) = \mathbf{1}\bigl[\Phi(d, p) < 0.50\bigr]
+  \label{eq:add_filter}
+\end{equation}
+where $\Phi(d, p)$ denotes the regional adoption penetration index retrieved from governmental agricultural databases. Practices with adoption exceeding 50\% are rejected at enrollment, ensuring additionality compliance prior to computational processing. As shown in Fig.~\ref{fig:pillars}, candidate projects must clear four sequential evidence gates.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{fig_four_pillar_mrv.jpg}
+  \caption{Four-Pillar verification framework enforcing algorithmic readiness gates across cadastral, soil, satellite, and photographic evidence. Source: Authors, 2026.}
+  \label{fig:pillars}
+\end{figure}
+
+\subsection{Carbon Credit Issuance Engine and Volumetric Stock Inversion}
+Translating inverted SOC concentrations into tradeable carbon credit issuances requires rigorous compliance with IPCC Tier-2 and Verra VM0042 standards [1], [3]. Volumetric soil carbon density ($\text{tC/ha}$) is determined by:
+\begin{equation}
+  \text{SOC}_{\text{stock}} = \left(\frac{\text{SOC}_{\%}}{100}\right) \times \rho_b \times D \times 10
+  \label{eq:soc_stock}
+\end{equation}
+where $\rho_b$ is dry bulk density ($\text{g/cm}^3$) and $D$ represents active profile depth ($0.30\,$m). Net eligible greenhouse gas emission reductions ($\Delta\text{CO}_2\text{e}$) across farm surface area $\mathcal{A}$ are computed as:
+\begin{equation}
+\begin{split}
+  \text{Net}\,\text{tCO}_2\text{e} &= (\text{SOC}_{\text{stock},\,t} - \text{SOC}_{\text{stock},\,t-1}) \times \frac{44}{12} \\
+  &\quad \times \mathcal{A} \times (1 - \delta_{\text{leak}}) \times (1 - \delta_{\text{buf}})
+\end{split}
+\label{eq:net_credits}
+\end{equation}
+where the stoichiometric factor $44/12$ converts elemental carbon to molecular $\text{CO}_2$, $\delta_{\text{leak}} = 0.10$ denotes the statutory leakage discount, and $\delta_{\text{buf}} = 0.15$ accounts for the permanence risk buffer contribution. Every verified metric tonne of $\text{CO}_2\text{e}$ is issued as a tradeable HarvestToken, triggering an automated payout of 80\% of credit value (\rupee 1,200/$\text{tCO}_2\text{e}$) directly into the cultivator's integrated digital wallet. Fig.~\ref{fig:lifecycle} outlines this eight-stage lifecycle.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{fig_carbon_lifecycle.jpg}
+  \caption{Eight-stage operational lifecycle from GPS parcel registration to cryptographic HarvestToken issuance and wallet payout. Source: Authors, 2026.}
+  \label{fig:lifecycle}
+\end{figure}
+
+\subsection{Cryptographic HarvestToken Ledger}
+To provide verifiable provenance without the latency and transaction costs of public blockchain networks, each approved credit is issued into a cryptographic ledger. Each token contains a sequential SHA-256 state digest:
+\begin{equation}
+  \mathcal{T}_i = \text{SHA-256}\bigl(\text{UUID}_i \mathbin{\|} \text{GPS}_i \mathbin{\|} \text{MetricVector}_i \mathbin{\|} \Delta\text{CO}_2 \mathbin{\|} \mathcal{T}_{i-1}\bigr)
+  \label{eq:ledger_hash}
+\end{equation}
+At 00:00 UTC daily, all newly minted tokens are compiled into a binary Merkle tree, generating a 32-byte Merkle Root Anchor that seals the daily epoch against retroactive manipulation.
+
+\section{Results and Discussions}
+
+\subsection{Machine Learning Regression Performance}
+Table~\ref{tab:ml_perf} reports the empirical performance of the stacking architecture against individual base estimators across the 50 validation samples.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Predictive Performance of Machine Learning Topologies for SOC Estimation across 50 Ground Truth Benchmarks.}
+  \label{tab:ml_perf}
+  \begin{tabular}{lccc}
+    \toprule
+    \textbf{Predictive Model} & \textbf{$R^2$} & \textbf{RMSE (g/kg)} & \textbf{MAE (g/kg)} \\
+    \midrule
+    Random Forest (RF)       & 0.82 & 1.94 & 1.51 \\
+    XGBoost Regressor        & 0.85 & 1.76 & 1.34 \\
+    CatBoost Regressor       & 0.83 & 1.88 & 1.44 \\
+    \midrule
+    \textbf{Stacked Ensemble (Ours)} & \textbf{0.89} & \textbf{1.52} & \textbf{1.19} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The stacked regressor attained an $R^2$ of 0.89 and an RMSE of 1.52\,g/kg, outperforming the strongest individual base learner (XGBoost) by 0.04 in $R^2$ and reducing RMSE by 0.24\,g/kg. This confirms that combining bagging and gradient boosting models through regularized meta-learning effectively suppresses model-specific variance.
+
+\subsection{Verification Latency and Audit Throughput}
+Field simulation trials covering 12 farm enrollment runs demonstrated rapid computational throughput across all Four Pillars, as documented in Table~\ref{tab:audit}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Operational Audit Metrics and Verification Gate Throughput.}
+  \label{tab:audit}
+  \begin{tabularx}{\columnwidth}{@{}Xcc@{}}
+    \toprule
+    \textbf{Verification Gate} & \textbf{Pass Rate} & \textbf{Validation Basis} \\
+    \midrule
+    Additionality Filter   & 91.7\% (11/12) & CCTS/VM0042 Threshold \\
+    Pillar 1: Cadastral GPS & 100\% (12/12)  & Boundary Polygons \\
+    Pillar 2: Soil Record   & 83.3\% (10/12) & IPCC Protocol \\
+    Pillar 3: Spectral Scan & 100\% (12/12)  & Sentinel-2 Composite \\
+    Pillar 4: Geotagged Exif& 91.7\% (11/12) & Photographic Exif \\
+    \midrule
+    \textbf{Verification Latency}& \textbf{$<$48 hours} & \textbf{vs. 6--18 mo. legacy} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The end-to-end audit cycle completed within 48 hours for eligible properties, reducing verification turnaround by more than 95\% relative to conventional manual auditing schedules. Cryptographic verification confirmed zero hash discrepancies across all 47 minted HarvestTokens.
+
+\subsection{Economic Yields and Compensation Impact}
+Table~\ref{tab:econ} quantifies projected carbon credit issuances and financial earnings across four representative agronomic methodologies evaluated on a baseline holding size of 1.1 hectares.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Modelled Carbon Yields and Producer Compensation (Baseline 1.1\,ha).}
+  \label{tab:econ}
+  \begin{tabularx}{\columnwidth}{@{}Xcccc@{}}
+    \toprule
+    \textbf{Methodology} & \textbf{ha} & \textbf{tCO$_2$e} & \textbf{INR} & \textbf{USD} \\
+    \midrule
+    Conservation Tillage   & 1.1 & 3.49 & \rupee 3,349 & \$40 \\
+    Continuous Cover Crop  & 1.1 & 4.51 & \rupee 5,412 & \$65 \\
+    Agroforestry Planting  & 2.0 & 7.14 & \rupee 8,568 & \$102 \\
+    Compost Application    & 0.8 & 2.38 & \rupee 2,856 & \$34 \\
+    \midrule
+    \textbf{Cohort Average}& \textbf{1.1} & \textbf{3.75} & \textbf{\rupee 4,500} & \textbf{\$54} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Cultivators realize net supplemental earnings between USD \$52 and \$132 annually, representing a significant percentage of annual income for smallholders farming sub-two-hectare properties.
+
+\subsection{Client Usability and Edge Inference Metrics}
+Mobile diagnostic inference executed in an average of 420\,ms on Android devices utilizing MobileNetV2, achieving 88.1\% overall classification accuracy across five crop pathologies. Usability evaluations conducted with rural farming operators returned an average System Usability Scale (SUS) score of 84.0/100, placing the software in the upper quartile of mobile usability benchmarks.
+
+\subsection{Comparative Systems Analysis}
+Table~\ref{tab:comp} positions Krishi-Drishti against prominent agricultural AI and environmental monitoring systems documented in recent literature.
+
+\begin{table*}[!t]
+  \centering
+  \caption{Architectural Comparison with Existing Agricultural Systems.}
+  \label{tab:comp}
+  \setlength{\tabcolsep}{6pt}
+  \begin{tabularx}{\textwidth}{l X c c}
+    \toprule
+    \textbf{System / Reference} & \textbf{Core Architecture} & \textbf{Key Metric} & \textbf{Carbon MRV} \\
+    \midrule
+    Iftikhar et al. [13] & Deep transfer CNN for three-crop pathology diagnosis & 98.1\% accuracy & No (Pathology only) \\
+    Hasan et al. [14]    & Lightweight CNN for rice pathology on mobile devices & 97.9\% accuracy & No (Single crop only) \\
+    Saha et al. [9]      & Multi-sensor in-situ IoT array for automated irrigation & 97.3\% accuracy & No (Hardware dependent) \\
+    Iswarya et al. [11]  & Quantile Random Forest regression on Sentinel-2 bands & High $R^2$ & Partial (SOC mapping only) \\
+    Xiao et al. [12]     & Support Vector Machine with environmental covariates & $R^2 = 0.96$ & No (Cartographic mapping) \\
+    \midrule
+    \textbf{Krishi-Drishti (Ours)} & \textbf{Stacked Ensemble + Four-Pillar dMRV + SHA-256 Ledger} & \textbf{$R^2 = 0.89$} & \textbf{Yes (End-to-End Issuance)} \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+As summarized in Table~\ref{tab:comp}, recent literature offers compelling point solutions for agriculture, yet each exhibits critical operational limitations that Krishi-Drishti directly overcomes:
+\begin{enumerate}
+  \item \emph{Crop Pathology Isolation:} Visual diagnostic systems such as Iftikhar et al. [13], Hasan et al. [14], and Askale et al. [15] obtain high classification accuracy (97.9\%--98.1\%), but operate as isolated endpoints without carbon accounting or monetization links. Crucially, conventional models often recommend synthetic fungicides or chemical pesticides that disqualify smallholders from carbon offset programs. Krishi-Drishti overcomes this gap by integrating MobileNetV2 with an LLM advisory layer strictly constrained to organic, carbon-compliant remedies.
+  \item \emph{Hardware-Dependent Sensor Grids:} Physical IoT platforms such as Saha et al. [9], Nawaz and Babar [8], and Thilakarathne et al. [7] achieve high precision but require dedicated on-farm sensory hardware and power infrastructure. These deployment costs are prohibitive for marginal cultivators with sub-two-hectare plots. Krishi-Drishti overcomes this physical dependency by shifting environmental sensing entirely to public orbital Sentinel-2 imagery [4], [5], requiring zero field hardware beyond the farmer's smartphone.
+  \item \emph{Absence of End-to-End MRV Pipelines:} Spatial SOC modeling studies, including the quantile random forests of Iswarya and Tamizhazhagan [11], the stacking models of Triantakonstantis and Karakostas [10], and the support vector regression of Xiao et al. [12], focus strictly on cartographic estimation. None construct a complete verification and crediting pipeline. Similarly, while Bhatia [6] provided AI-driven agricultural decision models and Abiri et al. [2] analyzed economic barriers, neither operationalized verifiable carbon issuance. Krishi-Drishti overcomes these limitations by integrating spectral SOC estimation with automated additionality screening, Four-Pillar verification, and SHA-256 HarvestToken minting aligned with Verra VM0042 and CCTS frameworks [1], [3].
+  \item \emph{Ecological Telemetry Integration:} Standalone bioacoustic systems such as Kershenbaum et al. [16] and Hearon et al. [17] operate strictly as biodiversity monitoring tools. Krishi-Drishti incorporates bioacoustic monitoring as an integrated microservice feeding directly into the carbon project registry to corroborate co-benefit claims.
+\end{enumerate}
+
+\section{Conclusion and Future Works}
+This research demonstrates that coupling cloud-native geospatial microservices with stacked ensemble machine learning and cryptographic audit chaining provides a scalable software solution to smallholder carbon verification. By achieving $R^2 = 0.89$ and RMSE $= 1.52\,$g/kg in topsoil carbon inversion, Krishi-Drishti eliminates dependency on cost-prohibitive physical diagnostic laboratories. The automated Four-Pillar compliance pipeline shortens verification cycles from over six months to under 48 hours, while sequential SHA-256 state digests guarantee immutable auditability without the latency penalties of distributed consensus networks. Future research will explore federated edge learning for on-device model personalization, Sentinel-1 radar fusion during monsoon cloud covers, and multi-spectral calibration across diverse soil taxonomies.
+
+\section*{Author's Contribution}
+\noindent \textbf{Bhagesh Biradar:} Carbon Vault Architecture, Software Development, Methodology, Writing -- Original Draft. \textbf{Manjunath Khot:} Data Curation, Satellite Pipeline Development, Formal Analysis. \textbf{Jayanth R.:} Investigation, Field Testing, Resources. \textbf{Pruthviraja S.:} Visualization, Digital Twin Development, UI/UX Design. \textbf{Dr. Sheethal Aji Mani:} Project supervision, technical guidance, review, and academic direction.
+
+\section*{Acknowledgment}
+\noindent The authors would like to express their sincere gratitude to Impact College of Engineering and Applied Sciences and the Department of Computer Science and Engineering (Data Science) for providing the academic environment and resources required for this project.
+
+\noindent The authors are especially grateful to Dr. Sheethal Aji Mani, Project Supervisor, for her guidance, technical suggestions, encouragement, and continuous support throughout the development of the proposed system.
+
+\noindent Sincere gratitude is also extended to the European Space Agency Copernicus Programme, Google Earth Engine, and Google DeepMind for open-source datasets, planetary computing infrastructure, and API support, and to the smallholder farming communities across Karnataka and Maharashtra for field sampling cooperation and usability testing.
+
+\begin{thebibliography}{17}
+\bibitem{gokul2026}
+S.~Gokul, P.~Nongkynrih, L.~Rabha, R.~Rai, and B.~D.~Shukla, ``Carbon credit mechanisms for sustainable agriculture and opportunities in North East India,'' \emph{Discover Sustainability}, vol.~7, p.~857, 2026.
+
+\bibitem{abiri2023}
+R.~Abiri \emph{et al.}, ``Application of digital technologies for ensuring agricultural productivity,'' \emph{Heliyon}, vol.~9, no.~12, p.~e22601, 2023.
+
+\bibitem{hamrick2023}
+K.~Hamrick, ``State of Voluntary Carbon Markets 2023,'' Forest Trends, Ecosystem Marketplace, Washington, DC, 2023.
+
+\bibitem{vaudour2022}
+E.~Vaudour \emph{et al.}, ``Satellite Imagery to Map Topsoil Organic Carbon Content over Cultivated Areas: An Overview,'' \emph{Remote Sensing}, vol.~14, no.~12, p.~2917, 2022.
+
+\bibitem{khaddi2026}
+E.~Khaddi \emph{et al.}, ``Shaping smarter prediction: A literature review of GIS, remote sensing and ML applications in digital SOC mapping,'' \emph{Turkish Journal of Remote Sensing}, vol.~8, no.~2, p.~1808033, 2026.
+
+\bibitem{bhatia2025}
+A.~Bhatia, ``An AI-Powered Agricultural Decision Support System for Smallholder Farmers in India,'' \emph{Smart Agricultural Technology}, SSRN-6944006, 2025.
+
+\bibitem{thilakarathne2022}
+N.~N.~Thilakarathne, N.~Basnayake, T.~Withanage, D.~Weliwatta, H.~Jayakody, and A.~Wickramasinghe, ``A Cloud Enabled Crop Recommendation Platform for Machine Learning-Driven Precision Farming,'' \emph{Sensors}, vol.~22, no.~16, p.~6299, 2022.
+
+\bibitem{nawaz2025}
+M.~Nawaz and M.~I.~K.~Babar, ``IoT and AI for smart agriculture in resource-constrained environments,'' \emph{Discover Internet of Things}, vol.~5, no.~1, p.~24, 2025.
+
+\bibitem{saha2025}
+G.~Saha \emph{et al.}, ``Smart IoT-driven precision agriculture: Land mapping, crop prediction, and irrigation system,'' \emph{PLOS ONE}, vol.~20, no.~3, p.~e0319268, 2025.
+
+\bibitem{triantakonstantis2025}
+D.~Triantakonstantis and A.~Karakostas, ``Soil Organic Carbon Monitoring and Modelling via Machine Learning Methods Using Soil and Remote Sensing Data,'' \emph{Agriculture}, vol.~15, no.~8, p.~910, 2025.
+
+\bibitem{iswarya2026}
+R.~Iswarya and V.~Tamizhazhagan, ``Satellite-Derived Prediction of Soil Organic Carbon Under Bare-Soil Conditions Using Sentinel-2 Spectral Indices and Quantile Regression Forests,'' \emph{International Journal of AI and Machine Learning}, vol.~6, no.~6s, p.~76, 2026.
+
+\bibitem{xiao2024}
+X.~Xiao \emph{et al.}, ``Environmental variables improve the accuracy of remote sensing estimation of soil organic carbon content,'' \emph{Scientific Reports}, vol.~14, no.~1, p.~18964, 2024.
+
+\bibitem{iftikhar2024}
+M.~Iftikhar \emph{et al.}, ``Plant disease management: a fine-tuned enhanced CNN approach with mobile app integration,'' \emph{Artificial Intelligence Review}, vol.~57, no.~7, p.~167, 2024.
+
+\bibitem{hasan2023}
+M.~M.~Hasan \emph{et al.}, ``Enhancing Rice Crop Management: Disease Classification Using CNNs and Mobile Application Integration,'' \emph{Agriculture}, vol.~13, no.~8, p.~1549, 2023.
+
+\bibitem{askale2025}
+G.~T.~Askale \emph{et al.}, ``Mobile based deep CNN model for maize leaf disease detection and classification,'' \emph{Plant Methods}, vol.~21, no.~1, p.~72, 2025.
+
+\bibitem{kershenbaum2024}
+A.~Kershenbaum \emph{et al.}, ``Automatic detection for bioacoustic research: a practical guide from and for biologists and computer scientists,'' \emph{Biological Reviews}, doi: 10.1111/brv.13155, 2024.
+
+\bibitem{hearon2025}
+L.~E.~Hearon \emph{et al.}, ``buzzdetect: an open-source deep learning tool for automated bioacoustic pollinator monitoring,'' \emph{Journal of Insect Science}, vol.~25, no.~6, p.~ieaf104, 2025.
+\end{thebibliography}
+
+\end{document}

@@ -112,7 +112,7 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
                     "Implement No-Till farming in the northern quadrant to preserve moisture.",
                     "Plant deep-rooted cover crops (like Alfalfa) during the off-season."
                 ],
-                carbon_credit_potential: `Based on your acreage, adopting these practices could yield up to 45 ACT (Verified Carbon Credits) by next harvest.`
+                carbon_credit_potential: "Satellite soil and vegetation models are planning aids only. Verified carbon quantities require an applicable programme methodology, field data, independent verification, and registry issuance.",
             });
         } catch (error) {
             console.error("Error training SOC model:", error);
@@ -125,10 +125,11 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
     const ProjectionHeatmap = () => {
         if (!showProjection || !modelResult || (!selectedPlot && !currentPos)) return null;
 
-        const grid = [];
-        const gridSize = 0.0005; // approx 50m squares for zoom 17+
-        const centerLat = selectedPlot ? selectedPlot.coordinates[0].lat : currentPos!.lat;
-        const centerLng = selectedPlot ? selectedPlot.coordinates[0].lng : currentPos!.lng;
+        const coord0 = selectedPlot?.coordinates?.[0];
+        const plotLat = coord0 ? (typeof coord0.lat === 'number' ? coord0.lat : (Array.isArray(coord0) ? coord0[1] : null)) : null;
+        const plotLng = coord0 ? (typeof coord0.lng === 'number' ? coord0.lng : (Array.isArray(coord0) ? coord0[0] : null)) : null;
+        const centerLat = plotLat ?? currentPos?.lat ?? defaultLoc.lat;
+        const centerLng = plotLng ?? currentPos?.lng ?? defaultLoc.lng;
         
         const startLat = centerLat - 0.003;
         const startLng = centerLng - 0.003;
@@ -196,7 +197,7 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
                        <div className="bg-white rounded-2xl p-4 shadow-sm border flex items-center justify-between" style={{ borderColor: '#F0F0F0' }}>
                            <div>
                                <h3 className="font-bold text-sm" style={{ color: '#001A11' }}>{selectedPlot?.name}</h3>
-                               <p className="text-[10px] font-medium mt-0.5" style={{ color: '#616B68' }}>{selectedPlot?.area} ha</p>
+                               <p className="text-[10px] font-medium mt-0.5" style={{ color: '#616B68' }}>{Number(selectedPlot?.area || 0).toFixed(2)} ha</p>
                            </div>
                            <Activity size={16} style={{ color: '#00BB78' }} />
                        </div>
@@ -209,13 +210,13 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
                         <MapContainer center={[defaultLoc.lat, defaultLoc.lng]} zoom={5} scrollWheelZoom={false} style={{ height: "100%", width: "100%", zIndex: 0 }}>
                             <TileLayer url="https://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" subdomains={['mt0', 'mt1', 'mt2', 'mt3']} />
                             <RecenterMap 
-                                lat={selectedPlot?.coordinates[0]?.lat || defaultLoc.lat} 
-                                lng={selectedPlot?.coordinates[0]?.lng || defaultLoc.lng} 
+                                lat={selectedPlot?.coordinates?.[0]?.lat ?? defaultLoc.lat} 
+                                lng={selectedPlot?.coordinates?.[0]?.lng ?? defaultLoc.lng} 
                             />
                             
                             <LocationMarker />
 
-                            {selectedPlot && (
+                            {Array.isArray(selectedPlot?.coordinates) && selectedPlot.coordinates.length >= 3 && (
                                 <Polygon
                                   positions={selectedPlot.coordinates}
                                   pathOptions={{ color: '#00BB78', fillColor: '#00BB78', fillOpacity: 0.1, weight: 2 }}
@@ -224,7 +225,7 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
 
                             {points.map((p, i) => (
                                 <Marker key={i} position={[p.lat, p.lng]}>
-                                    <Popup>SOC: {p.soc_value} g/kg</Popup>
+                                    <Popup>SOC: {Number(p.soc_value || 0).toFixed(2)} g/kg</Popup>
                                 </Marker>
                             ))}
 
@@ -297,7 +298,7 @@ const SoilCarbonModelScreen = ({ navigateTo }: { navigateTo: (screen: Screen) =>
                                 <div key={i} className="flex justify-between items-center p-3 rounded-xl border" style={{ background: '#F7F9F8', borderColor: '#F0F0F0' }}>
                                     <div className="flex items-center gap-3">
                                         <div className="w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center bg-white border" style={{ color: '#001A11', borderColor: '#EBEBEB' }}>{i + 1}</div>
-                                        <div className="text-xs font-bold" style={{ color: '#616B68' }}>SOC: <span style={{ color: '#001A11' }}>{p.soc_value} g/kg</span></div>
+                                        <div className="text-xs font-bold" style={{ color: '#616B68' }}>SOC: <span style={{ color: '#001A11' }}>{Number(p.soc_value || 0).toFixed(2)} g/kg</span></div>
                                     </div>
                                     <button onClick={() => removePoint(i)} className="text-[10px] font-bold text-red-500 hover:bg-red-50 px-2 py-1 rounded-md transition-colors">
                                         Remove

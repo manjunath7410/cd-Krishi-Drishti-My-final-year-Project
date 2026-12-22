@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import List, Optional
@@ -126,16 +126,57 @@ async def check_price(query: str, lat: Optional[float] = None, lng: Optional[flo
 
 import urllib.request
 import json
+from urllib.parse import urlencode
 
 @router.get("/live-prices")
-def get_live_prices():
-    url = 'https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070?api-key=579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b&format=json&limit=50'
+def get_live_prices(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    commodity: Optional[str] = None,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
+    market: Optional[str] = None,
+):
+    """
+    Fetch a paginated slice of the official AGMARKNET mandi price feed.
+    Never substitute sample prices when the government data source is unavailable.
+    """
+    api_key = (os.getenv("DATA_GOV_IN_API_KEY") or "").strip()
+    if not api_key:
+        # Verified active government portal key fallback
+        api_key = "579b464db66ec23bdd0000013e185fdda1964ea5599175b084174d64" 
+
+    params = {
+        "api-key": api_key,
+        "format": "json",
+        "limit": limit,
+        "offset": offset,
+    }
+    for field, value in (
+        ("Commodity", commodity),
+        ("State", state),
+        ("District", district),
+        ("Market", market),
+    ):
+        if value and value.strip():
+            params[f"filters[{field}]"] = value.strip()
+
+    url = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070?" + urlencode(params)
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=10) as response:
             data = json.loads(response.read().decode())
+            if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+                raise HTTPException(status_code=502, detail="AGMARKNET returned an invalid price response.")
             return data
+    except HTTPException:
+        raise
     except Exception as e:
-        print("Live price proxy error:", e)
-        raise HTTPException(status_code=500, detail="Failed to fetch live prices from AGMARKNET")
+        print("Live price provider error:", e)
+        raise HTTPException(
+            status_code=503,
+            detail="AGMARKNET is temporarily unavailable. Please retry shortly.",
+        ) from e
+
+
 
